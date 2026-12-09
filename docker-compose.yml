@@ -1,0 +1,40 @@
+services:
+  mysql:
+    image: mysql:8.4
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?请在 .env 中设置 MYSQL_ROOT_PASSWORD}"
+      MYSQL_DATABASE: auto_analyze
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", 'mysqladmin ping -h 127.0.0.1 -p"$$MYSQL_ROOT_PASSWORD"']
+      interval: 5s
+      timeout: 3s
+      retries: 40
+
+  web:
+    build: .
+    env_file: .env
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_USER: root
+      MYSQL_PASSWORD: "${MYSQL_PASSWORD:?请在 .env 中设置 MYSQL_PASSWORD}"
+      MYSQL_DB: auto_analyze
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./output:/app/output
+      - ./data:/app/data
+    depends_on:
+      mysql:
+        condition: service_healthy
+    command: >-
+      sh -c "flask --app run init-db &&
+             flask --app run seed-admin &&
+             waitress-serve --listen=0.0.0.0:5000 wsgi:app"
+
+volumes:
+  mysql_data:
