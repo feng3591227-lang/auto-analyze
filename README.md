@@ -1,16 +1,26 @@
 # auto-analyze0
 
-销售数据分析 Agent 平台 —— 基于 `D:\WorkSpace\auto-analyze` 重构的 Flask + MySQL 版本。
+销售数据分析 Agent 平台。上传销售数据，自动完成「数据审查 → 清洗 → 可视化 → 分析叙事 → 预测」全流程，输出可追溯的分析报告、图表与产物文件。
 
-- **技术栈**:Python 3.13.3 · Flask 3 · MySQL 8 · Vue 3(SPA)· 阿里百炼(OpenAI 兼容协议)
-- **Agent 核心**:openai-agents SDK + 7 个专职 Agent + 10 个纯计算分析工具
-- **任务执行**:Web 进程内线程池(单进程部署,无独立 worker、无 Redis / Celery)
-- **数据存储**:明细行全部入 MySQL(`dataset_rows` 表),原始文件仅作审计备份
-- **前后端分离**:Vue 3 + Element Plus + Vite,构建产物由 Flask 托管
+- **技术栈**：Python 3.13 · Flask 3 · MySQL 8 · Vue 3 + Element Plus · 阿里百炼（OpenAI 兼容协议）
+- **Agent 框架**：openai-agents，内置 7 个专职 Agent 与 10 个纯计算分析工具
+- **部署形态**：单进程（Flask 托管 API 与前端构建产物），任务在进程内线程池执行
+- **数据存储**：业务元数据与数据明细统一存 MySQL，原始上传文件仅作审计备份
 
 ---
 
-## 一、架构
+## 功能特性
+
+- **多 Agent 流水线**：环节之间上下文隔离，单环节失败不中断整体任务
+- **三种运行形态**：完整流水线 / 单 Agent / 自然语言对话查询
+- **数据集管理**：CSV / Excel 上传，字段画像与前 50 行预览，明文分页浏览
+- **过程可观测**：环节级进度、耗时与错误全部落库，前端实时轮询展示
+- **结果可下载**：分析报告、图表、清洗后数据统一归档，受保护下载
+- **安全隔离**：JWT 登录，数据集与运行记录按用户隔离，上传白名单校验
+
+---
+
+## 架构
 
 ```text
 Vue 3 SPA ──HTTP/JSON + JWT──▶ Flask API (waitress)
@@ -23,32 +33,35 @@ Vue 3 SPA ──HTTP/JSON + JWT──▶ Flask API (waitress)
                      ThreadPoolExecutor(进程内,RUN_MAX_CONCURRENCY)
                                    │
                                    ▼
-                     sales_agents(编排 + 工具 + 百炼 LLM)
+                     sales_agents(编排 + 工具 + 百炼大模型)
                                    │
                                    ▼
                      output/{charts,reports,cleaned}
 ```
 
-### 流水线(与原项目一致)
+流水线各环节：
 
-`数据审查 → 数据清洗 → 可视化 → 分析叙事 → 预测`
+| 环节 | Agent | 职责 |
+|---|---|---|
+| 数据审查 | data_reviewer | 画像数据质量，产出审查结论 |
+| 数据清洗 | data_cleaner | 提出并执行清洗方案（去重/类型修正/缺失填充/离群截断） |
+| 可视化 | visualizer | 生成整套业务图表 |
+| 分析叙事 | data_analyst | 解读图表，撰写分析报告 |
+| 预测 | forecaster | ARIMA / Holt-Winters 时间序列预测 |
 
-- 每个 Agent 只接收"自己的任务 + 上游精简产物"(上下文隔离,防 token 爆炸);
-- 单环节失败不中断整条流水线,失败信息落入 `stages_json`;
-- 支持超时、指数退避重试、协作式取消(环节边界检查);
-- 三种运行形态:`kind = pipeline | agent | query` 共用一张 `pipeline_runs` 表。
+每个 Agent 只接收「自己的任务 + 上游精简产物」，避免上下文随环节数膨胀；另提供编排 Agent 与对话 Agent，覆盖单次分析与自然语言问答场景。
 
 ---
 
-## 二、快速开始(本地开发)
+## 快速开始
 
 ### 1. 环境要求
 
-- Python **3.13.3**(`py -3.13 --version` 确认)
+- Python **3.13**
 - MySQL **8.x**
-- Node.js 20+(仅构建前端时需要)
+- Node.js 20+（仅构建前端时需要）
 
-### 2. 安装
+### 2. 安装与配置
 
 ```bat
 cd D:\WorkSpace\auto-analyze0
@@ -59,18 +72,18 @@ pip install -r requirements.txt
 copy .env.example .env
 ```
 
-编辑 `.env`,至少配置:
+编辑 `.env`，至少填写：
 
 ```ini
 MYSQL_HOST=127.0.0.1
 MYSQL_USER=root
-MYSQL_PASSWORD=你的密码
+MYSQL_PASSWORD=你的数据库密码
 MYSQL_DB=auto_analyze
 ALIYUN_API_KEY=sk-xxx          # 阿里百炼 API Key
 DEFAULT_LLM_MODEL=qwen-plus
 ```
 
-并手工创建数据库(表由应用自动创建):
+创建数据库（表由应用自动创建）：
 
 ```sql
 CREATE DATABASE auto_analyze DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -79,8 +92,8 @@ CREATE DATABASE auto_analyze DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unico
 ### 3. 初始化
 
 ```bat
-flask --app run init-db       :: 建表(users / datasets / dataset_rows / pipeline_runs)
-flask --app run seed-admin    :: 创建初始管理员(.env 中 ADMIN_USERNAME/ADMIN_PASSWORD)
+flask --app run init-db       :: 建表
+flask --app run seed-admin    :: 创建初始管理员
 ```
 
 ### 4. 构建前端
@@ -92,148 +105,191 @@ npm run build
 cd ..
 ```
 
-> 开发模式:`npm run dev`(端口 5173,已配置 `/api` 代理到 5000),无需构建。
+开发前端时可用 `npm run dev`（端口 5173，已配置 `/api` 代理到 5000），无需构建。
 
-### 5. 启动(单进程,一个窗口即可)
+### 5. 启动
 
 ```bat
-run_web.bat                      :: 生产(waitress,127.0.0.1:5000)
-:: 或开发模式:python run.py
+run_web.bat
+:: 或开发模式：python run.py
 ```
 
-浏览器打开 <http://127.0.0.1:5000>,用管理员账号登录。
+打开 <http://127.0.0.1:5000>，使用管理员账号登录（默认账号见 `.env` 中 `ADMIN_USERNAME` / `ADMIN_PASSWORD`）。
 
-> v3 起不再需要启动 worker:任务由 Web 进程内线程池直接执行。
+### 6. 完成第一次分析
 
-### 6. 跑通第一条流水线
-
-1. 「数据集」页上传 CSV/Excel(或先 `python -m sales_agents.generate_sample_data` 生成示例数据再上传);
-2. 「仪表盘 → 新建流水线分析」选择数据集与环节;
-3. 进入运行详情页:环节进度 2s 轮询刷新,完成后可查看分析报告、图表画廊与产物下载。
+1. 在「数据集」页上传 CSV / Excel，或先执行 `python -m sales_agents.generate_sample_data` 生成示例数据再上传；
+2. 在「仪表盘 → 新建流水线分析」中选择数据集与环节；
+3. 运行详情页每 2 秒刷新进度，完成后查看分析报告、图表与产物文件。
 
 ---
 
-## 三、任务执行模型(v3:进程内线程池)
+## 目录结构
 
-| 机制 | 实现 |
+```text
+auto-analyze0/
+├─ app/                  # Flask 应用
+│  ├─ api/               # auth / meta / datasets / runs / files
+│  ├─ models/            # users / datasets / dataset_rows / pipeline_runs
+│  ├─ runner.py          # 进程内任务执行器（线程池）
+│  ├─ storage.py         # 上传解析与明细入库
+│  └─ cli.py             # init-db / seed-admin / create-user
+├─ sales_agents/         # 7 个 Agent、编排、工具、结构化输出、百炼工厂
+├─ frontend/             # Vue 3 SPA（Vite + TypeScript）
+├─ data_layer.py         # DataFrame ↔ MySQL 行数据编解码
+├─ scripts/              # schema_mysql.sql 参考建表脚本
+├─ tests/                # pytest（API + 工具层）
+├─ config.py             # 环境变量集中配置
+├─ run.py / wsgi.py      # 开发 / 生产入口
+└─ Dockerfile / docker-compose.yml
+```
+
+---
+
+## 任务执行模型
+
+任务由 Web 进程内的线程池执行，接口毫秒级返回，前端通过轮询获取进度。
+
+| 机制 | 说明 |
 |---|---|
-| 提交 | `POST /api/runs` 落库(status=pending)后立即提交 `ThreadPoolExecutor` |
-| 并发 | `RUN_MAX_CONCURRENCY`(默认 2);超出上限的任务在线程池中等待,状态保持 pending |
-| 进度 | 每完成一个环节写 `stages_json`,前端轮询 `GET /api/runs/<id>` |
-| 取消 | pending 直接置 cancelled;running 置 `cancel_requested`,执行线程在环节边界优雅中止 |
-| 失败 | 整条任务置 failed 并记录 `error`;Agent 层仍有超时与指数退避重试 |
-| 重启 | 进程内执行无法跨进程恢复:启动时把残留 pending/running 统一标记为 failed |
-| 扩展 | 单机多核可调大 `RUN_MAX_CONCURRENCY`;需要多机/持久队列时再引入外部队列 |
+| 提交 | `POST /api/runs` 落库（pending）后提交线程池 |
+| 并发 | `RUN_MAX_CONCURRENCY`（默认 2），超出的任务排队等待，状态保持 pending |
+| 进度 | 每完成一个环节写入 `stages_json`，`GET /api/runs/<id>` 实时返回 |
+| 取消 | pending 直接置 cancelled；running 置 `cancel_requested`，执行线程在环节边界优雅中止 |
+| 失败 | 任务置 failed 并记录错误；Agent 层另有超时与指数退避重试 |
+| 重启 | 进程启动时把残留 pending/running 标记为 failed，重跑即可恢复 |
+
+> 该模型适合单机低并发场景。如需多机扩展或跨重启续跑，可在此基础上替换为外部队列（仅需改动 `app/runner.py`，接口层不受影响）。
 
 ---
 
-## 四、API 一览
+## API
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/api/auth/login` | 登录,返回 JWT(默认 12h) |
-| GET | `/api/auth/me` | 当前用户 |
+| POST | `/api/auth/login` | 登录，返回 JWT（默认 12 小时） |
+| GET | `/api/auth/me` | 当前用户信息 |
 | GET | `/api/meta/agents` | Agent 注册表与流水线顺序 |
 | GET | `/api/meta/models` | 可用模型候选 |
-| POST | `/api/datasets` | multipart 上传(csv/xlsx/xls,≤50MB),明细行入库 |
+| POST | `/api/datasets` | 上传数据（csv / xlsx / xls，≤50MB） |
 | GET | `/api/datasets` | 我的数据集 |
 | GET | `/api/datasets/<id>/preview` | 字段画像 + 前 50 行 |
-| GET | `/api/datasets/<id>/rows` | 明细行分页读取(page/page_size) |
-| POST | `/api/runs` | 发起运行(`kind/dataset_id/stages?/stage_name?/question?/model?`) |
-| GET | `/api/runs` | 历史(分页 + kind/status 过滤) |
-| GET | `/api/runs/<id>` | 详情(进度/环节/结果/产物) |
-| POST | `/api/runs/<id>/cancel` | 取消 |
-| GET | `/api/files/<kind>/<name>` | 受保护下载(`kind ∈ charts/reports/cleaned`,支持 `?token=` 供 `<img>` 使用) |
+| GET | `/api/datasets/<id>/rows` | 明细行分页读取 |
+| POST | `/api/runs` | 发起运行（pipeline / agent / query） |
+| GET | `/api/runs` | 运行历史（分页 + 条件过滤） |
+| GET | `/api/runs/<id>` | 运行详情（进度 / 环节 / 结果 / 产物） |
+| POST | `/api/runs/<id>/cancel` | 取消任务 |
+| GET | `/api/files/<kind>/<name>` | 产物下载（charts / reports / cleaned） |
 
----
+发起运行示例：
 
-## 五、数据库
-
-四张表(参考 DDL:`scripts/schema_mysql.sql`;日常建表用 `flask --app run init-db`):
-
-- `users` —— 用户(scrypt 密码哈希,`is_admin` 管理员标记)
-- `datasets` —— 数据集元数据(行数、列名、`data_version` 版本哈希)
-- `dataset_rows` —— 明细行,每行一条 JSON(`payload_json`),`(dataset_id, row_index)` 复合索引
-- `pipeline_runs` —— 运行记录与结果(状态机、`stages_json`、产物、取消标记)
-
-设计要点:
-
-- 上传时 pandas 解析后按 1000 行/批写入 `dataset_rows`,分析/预览一律从该表还原 DataFrame;
-- 原始文件仍备份在 `output/uploads/`(审计用途),不作为分析数据源;
-- 大文件(数十万行以上)入库会明显变慢,建议控制单次上传规模或后续引入批量导入优化;
-- 后续如需演进式迁移:`flask --app run db init/migrate/upgrade`(Flask-Migrate 已内置)。
-
-### 工具 / 命令行
-
-```bat
-flask --app run init-db        :: 建表(幂等)
-flask --app run seed-admin     :: 按 .env 创建管理员(幂等)
-flask --app run create-user 张三   :: 创建普通用户(交互输入密码)
+```json
+{
+  "kind": "pipeline",
+  "dataset_id": 1,
+  "model": "qwen-plus",
+  "stages": ["data_reviewer", "data_cleaner", "visualizer", "data_analyst", "forecaster"]
+}
 ```
 
+`kind` 取值说明：`pipeline` 跑完整流水线；`agent` 单跑一个环节（`stage_name`）；`query` 自然语言问答（`question`，可附带会话 `history`）。
+
 ---
 
-## 六、测试
+## 数据库
+
+四张表，参考 DDL 见 `scripts/schema_mysql.sql`，日常建表使用 `flask --app run init-db`。
+
+| 表 | 用途 |
+|---|---|
+| `users` | 用户与权限（scrypt 密码哈希、管理员标记） |
+| `datasets` | 数据集元数据（行数、列名、内容版本哈希） |
+| `dataset_rows` | 数据明细，每行一条 JSON，`(dataset_id, row_index)` 复合索引 |
+| `pipeline_runs` | 运行记录与结果（状态机、环节进度、产物、取消标记） |
+
+设计要点：
+
+- 上传时解析后按 1000 行/批写入 `dataset_rows`，分析与预览统一从该表还原；
+- 原始文件备份在 `output/uploads/`，仅作审计，不作为分析数据源；
+- 数十万行以上的文件入库耗时明显增加，建议控制单次上传规模。
+
+---
+
+## 测试
 
 ```bat
 .venv\Scripts\activate
 pytest
 ```
 
-- `tests/test_api.py`:登录、上传(含明细行入库)、数据集隔离(跨用户 404)、运行创建/取消/校验、分页;
-- `tests/test_tools.py`:工具层纯计算(KPI、分组、预测降级、元数据列),不调用 LLM;
-- 测试使用内存 SQLite,不依赖 MySQL 与百炼 Key;测试模式下线程池不执行真实任务。
+- `tests/test_api.py`：登录鉴权、上传入库、跨用户隔离、运行创建/取消/校验、分页；
+- `tests/test_tools.py`：工具层纯计算（KPI、分组统计、预测降级、元数据列），不调用大模型；
+- 测试使用内存 SQLite，不需要 MySQL 与 API Key；测试模式下线程池不执行真实任务。
 
 ---
 
-## 七、Docker 一键部署
+## Docker 部署
 
 ```bat
 copy .env.example .env
-:: 编辑 .env,填入 ALIYUN_API_KEY
+:: 编辑 .env，填写 ALIYUN_API_KEY
 docker compose up -d --build
 ```
 
-包含 `mysql`(8.4,utf8mb4)与 `web`(waitress,启动时自动 init-db + seed-admin)两个服务,
-数据卷挂载 `./output` 与 `./data`。任务在 web 容器内线程池执行,无需额外 worker。
+包含 `mysql`（8.4）与 `web`（waitress，启动时自动建表并创建管理员）两个服务，数据卷挂载 `./output` 与 `./data`。
 
 ---
 
-## 八、配置项(.env)
+## 配置项
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `DATABASE_URL` / `MYSQL_*` | — | 数据库连接(URL 优先) |
-| `FLASK_SECRET_KEY` / `JWT_SECRET_KEY` | dev 值 | 生产必改 |
+| `DATABASE_URL` / `MYSQL_*` | — | 数据库连接（`DATABASE_URL` 优先） |
+| `FLASK_SECRET_KEY` / `JWT_SECRET_KEY` | 开发默认值 | 生产环境必须修改 |
 | `JWT_EXPIRES_HOURS` | 12 | 登录有效期 |
-| `ALIYUN_API_KEY` / `ALIYUN_BASE_URL` | — / DashScope 兼容端点 | 百炼接入 |
+| `ALIYUN_API_KEY` / `ALIYUN_BASE_URL` | — / DashScope 兼容端点 | 百炼接入配置 |
 | `DEFAULT_LLM_MODEL` | qwen-plus | 默认模型 |
-| `AGENT_MAX_RETRIES` / `AGENT_TIMEOUT_SECONDS` / `AGENT_MAX_CONCURRENCY` | 2 / 180 / 2 | Agent 运行控制 |
-| `AGENT_RETRY_BACKOFF_SECONDS` | 1.0 | 指数退避基数 |
-| `RUN_MAX_CONCURRENCY` | 2 | Web 内任务线程池并发上限 |
-| `MAX_UPLOAD_MB` | 50 | 上传上限 |
+| `AGENT_MAX_RETRIES` / `AGENT_TIMEOUT_SECONDS` / `AGENT_MAX_CONCURRENCY` | 2 / 180 / 2 | Agent 重试、超时与并发 |
+| `AGENT_RETRY_BACKOFF_SECONDS` | 1.0 | 重试退避基数 |
+| `RUN_MAX_CONCURRENCY` | 2 | 任务线程池并发上限 |
+| `MAX_UPLOAD_MB` | 50 | 上传大小上限 |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | admin / admin123 | 初始管理员 |
 
 ---
 
-## 九、安全说明
+## 错误排查
 
-- 密码:werkzeug scrypt 哈希;登录失败不区分"用户不存在/密码错误";
-- JWT:无状态,12h 过期;文件下载路由额外允许 `?token=`(仅用于 `<img>` 等无法带头的场景);
-- 数据隔离:所有数据集/运行查询强制 `owner_id` 过滤;
-- 文件下载:登录 + 路径穿越防护 + 跨用户产物拦截(管理员除外);
-- 上传:扩展名白名单 + 大小限制 + UUID 重命名落盘;
-- 生产部署:务必修改 `FLASK_SECRET_KEY` / `JWT_SECRET_KEY` 与初始管理员密码,并置于 HTTPS 之后。
+| 现象 | 排查方向 |
+|---|---|
+| 运行详情页顶部红色横幅 | 整体失败原因，`run.error` 前 300 字 |
+| 时间线中某个环节标红 | 环节级失败，展开描述或调用 `GET /api/runs/<id>` 查看完整错误 |
+| 任务一直 pending | 线程池已满（默认 2 并发），调大 `RUN_MAX_CONCURRENCY` |
+| 报错「缺少阿里百炼 API Key」 | `.env` 中 `ALIYUN_API_KEY` 未配置或未生效 |
+| 报错「Agent 执行超过 180s」 | 模型响应过慢，调大 `AGENT_TIMEOUT_SECONDS` 或改用更快的模型 |
+| 整条任务 failed 且 error 含 `pymysql` | 数据库连接或权限问题，检查 `MYSQL_*` 配置 |
+| 服务重启后任务变为 failed | 进程内执行的预期行为（任务中断），重新发起即可 |
+| 前端页面 404 或空白 | `frontend/dist` 缺失，执行 `npm run build` |
+
+数据库层面可直接查询错误：
+
+```sql
+SELECT id, status, LEFT(error, 300) AS err, created_at
+FROM pipeline_runs
+WHERE status = 'failed'
+ORDER BY created_at DESC
+LIMIT 20;
+
+SELECT id, status, JSON_PRETTY(stages_json)
+FROM pipeline_runs
+WHERE id = ?;
+```
 
 ---
 
-## 十、与原项目的对应关系
+## 安全说明
 
-| 能力 | 原项目(auto-analyze) | 本项目(auto-analyze0) |
-|---|---|---|
-| Agent 流水线 / 7 Agent / 10 工具 | openai-agents + litellm 四家 | 原样迁移,固定阿里百炼(OpenAI 兼容,去掉 litellm) |
-| Web 壳 | Django + DRF | Flask + JWT + Vue 3 SPA |
-| 数据库 | SQLite(Django)+ Mongo/CSV | MySQL 8:元数据 + 明细行(dataset_rows) |
-| 任务执行 | Celery + Redis + django-celery-beat | Web 进程内线程池(单进程,简单优先) |
-| 认证 | Django Session + DRF Token | JWT |
-| 文件下载 | `/media/` 直出 | 受保护路由(owner 校验 + 防穿越) |
-| 定时任务 | celery-beat | 未包含(需要时加独立调度进程或系统计划任务) |
+- 密码使用 werkzeug scrypt 哈希；登录失败不区分「用户不存在」与「密码错误」；
+- JWT 无状态鉴权，默认 12 小时过期；文件下载支持 `?token=` 以兼容 `<img>` 等场景；
+- 数据集与运行记录按 `owner_id` 强制隔离；文件下载额外做路径穿越防护；
+- 上传仅允许白名单扩展名，UUID 重命名落盘，限制文件大小；
+- 生产部署请修改 `FLASK_SECRET_KEY` / `JWT_SECRET_KEY` 与初始管理员密码，并启用 HTTPS。
