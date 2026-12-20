@@ -11,6 +11,13 @@ from typing import Any
 from sales_agents._compat import agent_cls
 from sales_agents.tools import clean_dataset, compute_kpis, profile_dataset, save_report
 
+try:  # 并行工具调用:让模型一次吐多个 tool_call,减少往返
+    from agents import ModelSettings
+
+    _MODEL_SETTINGS = ModelSettings(parallel_tool_calls=True)
+except Exception:  # pragma: no cover
+    _MODEL_SETTINGS = None
+
 INSTRUCTIONS = """你是数据清洗工程师。
 
 工作步骤:
@@ -40,4 +47,5 @@ def build(model: Any) -> Any:
         instructions=INSTRUCTIONS,
         model=model,
         tools=[profile_dataset, clean_dataset, compute_kpis, save_report],
+        model_settings=_MODEL_SETTINGS,
     )

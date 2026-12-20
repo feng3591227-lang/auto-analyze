@@ -1,6 +1,6 @@
 # ---- Agent 核心(仅阿里百炼,OpenAI 兼容协议,不再需要 litellm) ----
 openai-agents==0.4.2
-openai>=2.20.0,<2.54
+openai>=2.20.0,<2.53  # 2.53+ 的 usage 解析要求 cache_write_tokens，DashScope 不返回，会报 InputTokensDetails 校验错误
 mcp<2
 
 # ---- 数据处理(均提供 Python 3.13 wheel) ----

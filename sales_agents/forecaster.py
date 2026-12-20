@@ -10,6 +10,13 @@ from typing import Any
 from sales_agents._compat import agent_cls
 from sales_agents.tools import forecast_series, group_summary, save_report
 
+try:  # 并行工具调用:预测里的两次 forecast 与 group_summary 可并行
+    from agents import ModelSettings
+
+    _MODEL_SETTINGS = ModelSettings(parallel_tool_calls=True)
+except Exception:  # pragma: no cover
+    _MODEL_SETTINGS = None
+
 INSTRUCTIONS = """你是销售预测分析师。
 
 工作步骤:
@@ -39,4 +46,5 @@ def build(model: Any) -> Any:
         instructions=INSTRUCTIONS,
         model=model,
         tools=[forecast_series, group_summary, save_report],
+        model_settings=_MODEL_SETTINGS,
     )

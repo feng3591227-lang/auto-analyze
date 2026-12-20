@@ -261,6 +261,15 @@ def iter_pipeline(
         started_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     )
 
+    # A/B 优化:把确定性取数/绘图从 LLM 循环里挪到编排层批量执行
+    from sales_agents import data_analyst as _analyst_mod
+    from sales_agents import visualizer as _viz_mod
+
+    precompute_map = {
+        "visualizer": _viz_mod.precompute,
+        "data_analyst": _analyst_mod.precompute,
+    }
+
     upstream = "请开始你的工作。"
     for name in stages:
         # 每个环节开始前重新绑定数据集(生成器 next() 可能切换 Context)
@@ -270,10 +279,21 @@ def iter_pipeline(
             raise PipelineCancelled("任务已被取消")
 
         label = AGENT_REGISTRY[name]["label"]
+        stage_prompt = upstream
+        builder = precompute_map.get(name)
+        if builder is not None:
+            try:
+                digest = builder()
+                stage_prompt = (
+                    f"{upstream}\n\n"
+                    f"【系统已自动生成的数据(直接引用,无需再调用取数/绘图工具)】\n{digest}"
+                )
+            except Exception as exc:  # noqa: BLE001 - 预计算失败则退回让 Agent 尽力完成
+                stage_prompt = f"{upstream}\n\n(注:系统预计算失败:{type(exc).__name__}: {exc})"
         stage = run_stage(
             name,
             resolved,
-            upstream,
+            stage_prompt,
             provider=provider,
             lmodel=lmodel,
             include_sensitive=False,

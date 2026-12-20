@@ -564,7 +564,10 @@ def render_chart(
         ax.pie(agg.values, labels=agg.index, autopct="%1.1f%%", startangle=90)
         ax.axis("equal")
     elif kind == "scatter":
-        ax.scatter(work[x_key], work["_y"], alpha=0.6, s=18)
+        plot = work
+        if len(plot) > 5000:  # 10 万级数据散点全画既慢又糊,抽样到 5000 点
+            plot = plot.sample(5000, random_state=0)
+        ax.scatter(plot[x_key], plot["_y"], alpha=0.6, s=12)
         ax.set_xlabel(str(x_key))
         ax.set_ylabel(str(y_key))
     else:
