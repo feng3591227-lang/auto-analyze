@@ -41,6 +41,10 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     settings.ensure_dirs()
 
+    # 生产环境启动前校验弱/缺失配置(测试环境跳过)
+    if not app.config.get("TESTING"):
+        settings.validate_for_production()
+
     # 开发期分离部署:Vite 走 proxy,这里兜底放开 /api 跨域
     CORS(app, resources={r"/api/*": {"origins": "*"}})
 

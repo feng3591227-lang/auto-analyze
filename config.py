@@ -147,5 +147,49 @@ class Settings:
         ):
             path.mkdir(parents=True, exist_ok=True)
 
+    @property
+    def is_production(self) -> bool:
+        return self.flask_env.strip().lower() in {"production", "prod"}
+
+    def validate_for_production(self) -> None:
+        """生产环境启动前校验:拒绝弱/缺失的密钥与口令,避免带病上线。"""
+        if not self.is_production:
+            return
+        problems: list[str] = []
+        if is_weak_secret(self.secret_key):
+            problems.append("FLASK_SECRET_KEY")
+        if is_weak_secret(self.jwt_secret_key):
+            problems.append("JWT_SECRET_KEY")
+        if is_weak_password(self.admin_password):
+            problems.append("ADMIN_PASSWORD")
+        if not self.aliyun_api_key:
+            problems.append("ALIYUN_API_KEY")
+        if problems:
+            raise RuntimeError(
+                "生产环境检测到弱/缺失配置,拒绝启动:"
+                + ", ".join(problems)
+                + "。请在 .env 中改为强随机值后再启动。"
+            )
+
+
+# 已知弱默认值:生产启动与创建管理员时禁止使用
+_WEAK_SECRETS = {
+    "dev-secret-change-me",
+    "dev-secret-key-please-change-32bytes",
+    "secret",
+    "changeme",
+}
+_WEAK_PASSWORDS = {"", "admin", "admin123", "password", "123456", "12345678"}
+
+
+def is_weak_secret(value: str) -> bool:
+    """密钥是否过弱:为空、命中常见默认值,或长度不足 16。"""
+    return (not value) or value in _WEAK_SECRETS or len(value) < 16
+
+
+def is_weak_password(value: str) -> bool:
+    """口令是否过弱:为空、命中常见弱口令,或长度不足 8。"""
+    return (not value) or value in _WEAK_PASSWORDS or len(value) < 8
+
 
 settings = Settings()

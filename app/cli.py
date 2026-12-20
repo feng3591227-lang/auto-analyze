@@ -25,6 +25,12 @@ def register_cli(app) -> None:
     def seed_admin() -> None:
         """按 .env 的 ADMIN_USERNAME/ADMIN_PASSWORD 创建初始管理员。"""
         from app.models import User
+        from config import is_weak_password
+
+        if is_weak_password(settings.admin_password):
+            raise click.ClickException(
+                "ADMIN_PASSWORD 为空或弱口令,请先在 .env 中设置为强密码后再创建管理员"
+            )
 
         username = settings.admin_username
         if db.session.query(User).filter_by(username=username).first():
