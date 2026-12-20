@@ -12,3 +12,6 @@ frontend/dist/
 *.log
 .idea/
 .vscode/
+
+# 本地评测接入脚本(不属于本项目仓库)
+agent_wrapper.py
